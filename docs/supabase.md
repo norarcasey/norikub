@@ -22,7 +22,7 @@ were bots, which account held each seat, and a `game_id` the rows of one game sh
 own would let one friend write themselves a win.
 
 - A seat says whose it is by sending its **access token** on the socket
-  (`{ type: 'account', accessToken }`) each time one opens. The
+  (`{ type: 'account', accessToken }`) each time one opens, and after signing in at the table. The
   host asks the project's auth server (`GET /auth/v1/user`) whose token that is, and keeps the
   answer in the room, by seat, never in a view.
 - Storing a table whose game is over queues one row per account (`apps/game/src/room.ts`,
@@ -31,6 +31,14 @@ own would let one friend write themselves a win.
 - `authenticated` holds SELECT on its own rows and nothing else; `service_role` holds INSERT and
   nothing else. A retry that lands on rows already there is refused as a duplicate, a 409, which
   the host reads as kept.
+
+**The friends' leaderboard** (`KUB-13`) is made on the page from those rows alone
+(`packages/core/src/leaderboard.ts`), so nobody's games are read by anybody who was not in them.
+Nora's choices, 1 Jan 2027: you and every signed-in person you have finished a game with; only the
+games you were both in; games with bots count when two or more people were signed in, and a bot's
+win is nobody's; most wins first, then win rate. Two people can therefore see different numbers for
+the same friend, which is the point: each board is about the player reading it. It counts the
+newest 1,000 games, the most the API returns at once.
 
 What a friend learns of another's account is the opaque id in `players`, and only after finishing
 a game with them. Email addresses are in no row and no view.

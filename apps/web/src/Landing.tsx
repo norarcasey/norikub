@@ -17,6 +17,7 @@ export function Landing({
   onDeal,
   friendsLink,
   backLink = null,
+  onLeaderboard = null,
 }: {
   /** What Play now deals: the setup played last, or the first one there is. */
   readonly last: Setup;
@@ -25,6 +26,8 @@ export function Landing({
   readonly friendsLink: string | null;
   /** The last friends' table this device holds a seat at, or null (KUB-35). */
   readonly backLink?: string | null;
+  /** Opens the friends' leaderboard, or null in a build with no accounts (KUB-13). */
+  readonly onLeaderboard?: (() => void) | null;
 }) {
   const [setting, setSetting] = useState(false);
   return (
@@ -56,6 +59,11 @@ export function Landing({
               <a className="landing-choice" href={friendsLink}>
                 Play friends
               </a>
+            )}
+            {onLeaderboard !== null && (
+              <button type="button" className="landing-choice" onClick={onLeaderboard}>
+                Friends’ leaderboard
+              </button>
             )}
           </>
         )}

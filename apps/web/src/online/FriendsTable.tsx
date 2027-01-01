@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 
 import { LEVELS } from '@norikub/core/bot';
@@ -10,6 +10,7 @@ import { displayNameSchema, MAX_SEATS, refusalSchema } from '@norikub/core/table
 import { z } from 'zod';
 
 import { seatAccount, tellAccount } from '../account/seatAccount.ts';
+import { Dialog } from '../Dialog.tsx';
 import type { Actions } from '../table/board.ts';
 import { MenuButton, MenuDrawer } from '../Menu.tsx';
 import { TableScreen } from '../table/GameScreen.tsx';
@@ -41,6 +42,8 @@ import type { Link } from './link.ts';
 import { forgetSeat, keepSeat, keptSeat, tableCodeOf } from './seat.ts';
 import type { KeptSeat } from './seat.ts';
 import './friends.css';
+
+const LiveLeaderboard = lazy(() => import('../account/LiveLeaderboard.tsx'));
 
 /** Who this device is signed in as, or null in a build with no accounts (KUB-38). */
 const signedIn = seatAccount();
@@ -78,6 +81,7 @@ export function FriendsTable({ code, server }: { code: string; server: URL }) {
   const [friends, setFriends] = useState<Friends>(() => newFriends(rowsOf(keptSeat(code))));
   const [link, setLink] = useState<Link>('connecting');
   const [menuOpen, setMenuOpen] = useState(false);
+  const [leaderboardOpen, setLeaderboardOpen] = useState(false);
   // The away seat whose question this device has put aside with "Not yet", until it is asked
   // about someone else; the bar keeps a way back to it.
   const [putAside, setPutAside] = useState<number | null>(null);
@@ -176,6 +180,13 @@ export function FriendsTable({ code, server }: { code: string; server: URL }) {
     dispatch(sent);
   };
 
+  // Signing in is offered there, and a game finished after it should count: the host is told
+  // now rather than on the next socket.
+  const closeLeaderboard = () => {
+    setLeaderboardOpen(false);
+    if (socket.current !== null) void tellAccount(socket.current, signedIn);
+  };
+
   const host = friends.host;
   const status = link === 'lost' ? <span className="link-lost">Reconnecting…</span> : null;
   if (host === null) {
@@ -257,6 +268,18 @@ export function FriendsTable({ code, server }: { code: string; server: URL }) {
           <a className="menu-item" href="/">
             Play the bots
           </a>
+          {signedIn !== null && (
+            <button
+              type="button"
+              className="menu-item"
+              onClick={() => {
+                setMenuOpen(false);
+                setLeaderboardOpen(true);
+              }}
+            >
+              Friends’ leaderboard
+            </button>
+          )}
           <CancelTable
             className="menu-item"
             onCancel={() => {
@@ -265,6 +288,13 @@ export function FriendsTable({ code, server }: { code: string; server: URL }) {
             }}
           />
         </MenuDrawer>
+      )}
+      {leaderboardOpen && (
+        <Dialog label="Friends’ leaderboard" onClose={closeLeaderboard}>
+          <Suspense fallback={<p className="account">Loading…</p>}>
+            <LiveLeaderboard onClose={closeLeaderboard} />
+          </Suspense>
+        </Dialog>
       )}
     </>
   );

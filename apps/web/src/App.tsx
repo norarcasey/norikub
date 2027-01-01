@@ -1,8 +1,10 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
-import type { ReactNode } from 'react';
+import { lazy, Suspense, useState } from 'react';
 
 import { AccountPanel } from './account/AccountPanel.tsx';
+import { Leaderboard } from './account/Leaderboard.tsx';
 import type { Account } from './account/port.ts';
+import type { Results } from './account/results.ts';
+import { Dialog } from './Dialog.tsx';
 import { env } from './env.ts';
 import { gameServer } from './online/gameServer.ts';
 import { lastTable, newTableCode } from './online/seat.ts';
@@ -21,6 +23,9 @@ import type { Session, Setup } from './table/session.ts';
 
 // auth-js arrives in this chunk, fetched only when the panel is first opened (KUB-29).
 const LiveAccountPanel = lazy(() => import('./account/LiveAccountPanel.tsx'));
+const LiveLeaderboard = lazy(() => import('./account/LiveLeaderboard.tsx'));
+
+const NO_RESULTS: Results = () => Promise.resolve({ ok: true, rows: [] });
 
 /**
  * `initial` is the game saved on the device. It is shown first while it is in progress; a
@@ -34,12 +39,15 @@ export function App({
   seed,
   onSave = () => {},
   account,
+  results = NO_RESULTS,
   friends = gameServer(import.meta.env),
 }: {
   initial?: Session | undefined;
   seed?: number;
   onSave?: (session: Session) => void;
   account?: Account | null;
+  /** The kept games the leaderboard is made from, for a test that passes its own `account`. */
+  results?: Results;
   /** The game host, or null for a build that cannot seat friends and so does not offer to. */
   friends?: URL | null;
 }) {
@@ -58,6 +66,7 @@ export function App({
     initial === undefined ? FIRST_SETUP : setupOf(initial),
   );
   const [accountOpen, setAccountOpen] = useState(false);
+  const [leaderboardOpen, setLeaderboardOpen] = useState(false);
   const [dealOpen, setDealOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   // The drawer gives way to what was picked from it, rather than staying open under it.
@@ -86,12 +95,31 @@ export function App({
   const backLink = friends === null || backTo === null ? null : `/t/${backTo}`;
   // A build without the values does not offer sign-in at all, and plays as before.
   const offered = account === undefined ? env !== null : account !== null;
+  const closeLeaderboard = () => setLeaderboardOpen(false);
+  const leaderboard = leaderboardOpen && (
+    <Dialog label="Friends’ leaderboard" onClose={closeLeaderboard}>
+      {account === undefined || account === null ? (
+        <Suspense fallback={<p className="account">Loading…</p>}>
+          <LiveLeaderboard onClose={closeLeaderboard} />
+        </Suspense>
+      ) : (
+        <Leaderboard account={account} results={results} onClose={closeLeaderboard} />
+      )}
+    </Dialog>
+  );
   if (session === null) {
     return (
       <main>
         <UpdateNotice />
         <h1 className="visually-hidden">Norikub</h1>
-        <Landing last={last} onDeal={deal} friendsLink={friendsLink} backLink={backLink} />
+        <Landing
+          last={last}
+          onDeal={deal}
+          friendsLink={friendsLink}
+          backLink={backLink}
+          onLeaderboard={offered ? () => setLeaderboardOpen(true) : null}
+        />
+        {leaderboard}
       </main>
     );
   }
@@ -130,6 +158,15 @@ export function App({
             <button
               type="button"
               className="menu-item"
+              onClick={() => openFromMenu(setLeaderboardOpen)}
+            >
+              Friends’ leaderboard
+            </button>
+          )}
+          {offered && (
+            <button
+              type="button"
+              className="menu-item"
               onClick={() => openFromMenu(setAccountOpen)}
             >
               Account
@@ -162,6 +199,7 @@ export function App({
           </section>
         </Dialog>
       )}
+      {leaderboard}
       {accountOpen && (
         <Dialog label="Account" onClose={() => setAccountOpen(false)}>
           {account === undefined || account === null ? (
@@ -174,42 +212,5 @@ export function App({
         </Dialog>
       )}
     </main>
-  );
-}
-
-/**
- * Over the table rather than in place of it, unlike Hanora's home page: the game screen holds
- * a bot's turn mid-playback and the tiles tapped so far, and unmounting it would lose both
- * (KUB-29). A tap on the veil or Escape closes it, as Close does. The new-game picker opens
- * the same way (KUB-41).
- */
-function Dialog({
-  label,
-  onClose,
-  children,
-}: {
-  readonly label: string;
-  readonly onClose: () => void;
-  readonly children: ReactNode;
-}) {
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
-  return (
-    <div
-      className="account-veil"
-      role="dialog"
-      aria-modal="true"
-      aria-label={label}
-      onClick={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
-    >
-      {children}
-    </div>
   );
 }

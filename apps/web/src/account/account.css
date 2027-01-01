@@ -105,3 +105,41 @@
 .account-error {
   color: var(--bad);
 }
+
+/* The friends' leaderboard (KUB-13): numbers in columns that line up, names given the room. */
+.leaderboard {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.leaderboard th,
+.leaderboard td {
+  padding: 8px 6px;
+  border-bottom: 1px solid var(--felt-edge);
+  text-align: right;
+}
+
+.leaderboard thead th {
+  font-size: 0.875rem;
+  font-weight: 400;
+}
+
+.leaderboard th:nth-child(2) {
+  width: 100%;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.leaderboard tbody th {
+  font-weight: 400;
+}
+
+.leaderboard .leaderboard-you th,
+.leaderboard .leaderboard-you td {
+  font-weight: 700;
+}
+
+.account .leaderboard-note {
+  font-size: 0.875rem;
+}

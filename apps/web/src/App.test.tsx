@@ -110,6 +110,34 @@ describe('picking the bots (KUB-41, KUB-49)', () => {
   });
 });
 
+describe('the friends’ leaderboard (KUB-13)', () => {
+  const signedOut: Account = {
+    current: () => Promise.resolve(null),
+    watch: () => () => {},
+    sendCode: () => Promise.resolve({ ok: true }),
+    verifyCode: () => Promise.resolve({ ok: true }),
+    signOut: () => Promise.resolve({ ok: true }),
+  };
+
+  it('opens from the start screen and from the menu mid-game', async () => {
+    const { unmount } = render(<App account={signedOut} friends={null} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Friends’ leaderboard' }));
+    const dialog = screen.getByRole('dialog', { name: 'Friends’ leaderboard' });
+    expect(await within(dialog).findByRole('button', { name: 'Sign in' })).toBeTruthy();
+    unmount();
+
+    render(<App initial={newSession(7)} account={signedOut} friends={null} />);
+    fromMenu('Friends’ leaderboard');
+    expect(screen.getByRole('dialog', { name: 'Friends’ leaderboard' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Sign in' })).toBeTruthy();
+  });
+
+  it('is not offered by a build with no accounts', () => {
+    render(<App account={null} friends={null} />);
+    expect(screen.queryByRole('button', { name: 'Friends’ leaderboard' })).toBeNull();
+  });
+});
+
 describe('the landing (KUB-42)', () => {
   const finished = (s: Session, scores: readonly number[]): Session => ({
     ...s,
@@ -306,7 +334,7 @@ describe('the menu (KUB-50)', () => {
         .map((b) => b.getAttribute('aria-label')),
     ).toEqual(['Menu']);
     expect(bar.textContent).not.toContain('Pool');
-    expect(menuItems()).toEqual(['×', 'New game', 'Account']);
+    expect(menuItems()).toEqual(['×', 'New game', 'Friends’ leaderboard', 'Account']);
   });
 
   it('closes on Escape, on its close button and on a tap beside it, leaving the game as it was', () => {
