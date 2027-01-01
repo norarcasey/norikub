@@ -1,5 +1,7 @@
 import type { GoTrueClient } from '@supabase/auth-js';
 
+import { CAPTCHA_REFUSED, captchaToken } from './captcha.ts';
+
 export type Outcome = { readonly ok: true } | { readonly ok: false; readonly message: string };
 
 /**
@@ -17,11 +19,16 @@ export type Account = {
   readonly signOut: () => Promise<Outcome>;
 };
 
-function outcome({ error }: { readonly error: { readonly message: string } | null }): Outcome {
-  return error === null ? { ok: true } : { ok: false, message: error.message };
+function outcome({
+  error,
+}: {
+  readonly error: { readonly message: string; readonly code?: unknown } | null;
+}): Outcome {
+  if (error === null) return { ok: true };
+  return { ok: false, message: error.code === 'captcha_failed' ? CAPTCHA_REFUSED : error.message };
 }
 
-export function accountOf(auth: GoTrueClient): Account {
+export function accountOf(auth: GoTrueClient, captcha = captchaToken): Account {
   return {
     current: async () => (await auth.getSession()).data.session?.user.email ?? null,
     watch: (listener) => {
@@ -34,7 +41,15 @@ export function accountOf(auth: GoTrueClient): Account {
     // is not among its redirect URLs (docs/supabase.md). The code is the way in, because a
     // link opens the browser rather than the installed app or the Mac app's window.
     // A new email makes a new account: signup is open on the shared project.
-    sendCode: async (email) => outcome(await auth.signInWithOtp({ email })),
+    // The bot check's token goes with it: the project's auth sends no mail without one (CRU-61).
+    sendCode: async (email) => {
+      const token = await captcha();
+      return outcome(
+        await auth.signInWithOtp(
+          token === null ? { email } : { email, options: { captchaToken: token } },
+        ),
+      );
+    },
     // `email`, not `magiclink` or `signup`: one type that takes either mail's code, so the
     // panel need not know whether this address already had an account.
     verifyCode: async (email, token) =>

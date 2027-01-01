@@ -67,6 +67,19 @@ describe('accountOf', () => {
     expect(call?.url).not.toContain('redirect_to');
   });
 
+  it('sends the bot check’s token where the auth server reads it (CRU-61)', async () => {
+    await accountOf(client(), () => Promise.resolve('token-1')).sendCode('nora@example.com');
+    const call = calls.find((c) => c.url.startsWith(`${URL_}/otp`));
+    expect(call?.body).toMatchObject({ gotrue_meta_security: { captcha_token: 'token-1' } });
+  });
+
+  it('says what to do when the server wanted a token and got none', async () => {
+    reply = () =>
+      json({ code: 400, error_code: 'captcha_failed', msg: 'captcha protection: no token' }, 400);
+    const result = await accountOf(client()).sendCode('nora@example.com');
+    expect(result).toMatchObject({ ok: false, message: expect.stringMatching(/ad blocker/) });
+  });
+
   it('says why a code was not sent', async () => {
     reply = () => json({ code: 429, msg: 'email rate limit exceeded' }, 429);
     const result = await accountOf(client()).sendCode('nora@example.com');
