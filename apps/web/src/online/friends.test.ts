@@ -119,6 +119,8 @@ class Host {
       this.table = cancelled.value;
       return this.broadcast();
     }
+    // The host answers nothing to who a seat is signed in as (KUB-38), and no view changes.
+    if (message.type === 'account') return;
     const applied = apply(this.table, seat, message);
     if (!applied.ok) {
       return void this.inbox[seat]?.push({ type: 'refused', refusal: applied.refusal });

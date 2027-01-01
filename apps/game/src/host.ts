@@ -22,6 +22,7 @@ import {
   tableViewFor,
   type Drew,
 } from '../../../packages/core/src/table.ts';
+import { keepConfig, keepRows, whoIs, type KeepConfig } from './keep.ts';
 import { isStale, presence, SWEEP_EVERY_MS, type OpenSeat } from './presence.ts';
 import {
   joinRoom,
@@ -29,8 +30,25 @@ import {
   removeBotFromRoom,
   seatAfterRemoving,
   seatOf,
+  unkeptGames,
+  withAccount,
+  withFinishedGame,
+  withoutGame,
+  withoutGivenUp,
   type Room,
 } from './room.ts';
+
+/** What the object reads of the Worker's environment: where to keep finished games (`keep.ts`). */
+interface TableEnv {
+  readonly SUPABASE_URL?: string;
+  readonly SUPABASE_SERVICE_KEY?: string;
+}
+
+/** How long a game the project did not take waits to be tried again, with no one connected. */
+const RETRY_KEEP_MS = 60_000;
+
+/** `fetch` called through a wrapper: the Workers runtime refuses it detached from the global. */
+const fetcher: typeof fetch = (input, init) => fetch(input, init);
 
 /**
  * A socket's seat and when it was accepted, set by the host when it accepted the socket. A
@@ -48,7 +66,7 @@ const attachmentSchema = z.object({
  *
  * Sockets are accepted with the Hibernation API: between messages the object is evicted from
  * memory and not billed, and the seat rides on each socket as its attachment, so it is still
- * known when the object wakes. Nothing is kept in a field.
+ * known when the object wakes. No state is kept in a field.
  *
  * The room, the table with the turn in progress and the tokens, is one row in the object's
  * SQLite storage, written before anything is sent, so a reload, an eviction or a deploy finds
@@ -67,12 +85,25 @@ const attachmentSchema = z.object({
  * Bots in the empty seats (`KUB-36`): whenever the turn may have passed (a deal, an ended turn,
  * a draw, a draw for an away seat), `playBots` plays every bot whose turn it now is, in the same
  * event, each turn stored before every seat is told its moves and sent its view.
+ *
+ * A finished game is kept for each seat signed in to a CruciNora account (`KUB-38`, as Hanora's
+ * `HAN-23`): a seat says whose it is with its access token, the host asks the project whose that
+ * is, and storing a table whose game is over queues one row per account in the room. The project
+ * is sent them once every seat has been told, and rows it did not take wait in the room for the
+ * alarm, so a game is never kept by a page and never lost to one failed request.
  */
-export class Table extends DurableObject<object> {
-  // The object reads nothing of the Worker's environment yet: keeping finished games
-  // (`KUB-38`) is when it first will.
-  constructor(ctx: DurableObjectState, env: object) {
+export class Table extends DurableObject<TableEnv> {
+  /** Null when the Worker has no project to keep games in: it plays exactly as before. */
+  private readonly keeping: KeepConfig | null;
+  /**
+   * Whether this event queued a finished game. Losing it with the object loses nothing: the rows
+   * are in the room, and the alarm sends whatever it finds there.
+   */
+  private queued = false;
+
+  constructor(ctx: DurableObjectState, env: TableEnv) {
     super(ctx, env);
+    this.keeping = keepConfig(env);
     // Answered by the runtime itself, without waking the object or billing it.
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair(PING, PONG));
     ctx.storage.sql.exec(
@@ -85,11 +116,18 @@ export class Table extends DurableObject<object> {
     return readRoom(row?.['body']);
   }
 
-  private save(room: Room): void {
+  /**
+   * Stores the room, with its game's rows queued if that is what just ended it, and returns what
+   * was stored: a caller that went on with its own copy would store the game as unqueued again.
+   */
+  private save(given: Room): Room {
+    const room = withFinishedGame(given, new Date());
+    if (room.unkept.length > given.unkept.length) this.queued = true;
     this.ctx.storage.sql.exec(
       'INSERT INTO room (id, body) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET body = excluded.body',
       JSON.stringify(room),
     );
+    return room;
   }
 
   /** The Worker sends only a table's requests (`/tables/<code>/…`), to `table:<code>`. */
@@ -134,6 +172,7 @@ export class Table extends DurableObject<object> {
     server.serializeAttachment({ seat, since: Date.now() });
     sendView(server, room, seat);
     this.settle(room, null);
+    await this.keepQueued();
     if ((await this.ctx.storage.getAlarm()) === null) {
       await this.ctx.storage.setAlarm(Date.now() + SWEEP_EVERY_MS);
     }
@@ -145,7 +184,12 @@ export class Table extends DurableObject<object> {
    * stored before anyone hears of it; then a draw's place in the pool goes to every seat, so
    * each page's pile loses the same tile, and every seat is sent its own view.
    */
-  override webSocketMessage(ws: WebSocket, data: string | ArrayBuffer): void {
+  override async webSocketMessage(ws: WebSocket, data: string | ArrayBuffer): Promise<void> {
+    await this.judge(ws, data);
+    await this.keepQueued();
+  }
+
+  private judge(ws: WebSocket, data: string | ArrayBuffer): void | Promise<void> {
     // The seat comes from the socket the host accepted, never from what was sent on it.
     const attached = parse(attachmentSchema, ws.deserializeAttachment());
     if (!attached.ok) throw new Error(`socket has no seat: ${attached.issues.join('; ')}`);
@@ -154,11 +198,11 @@ export class Table extends DurableObject<object> {
     if (!message.ok) return send(ws, { type: 'refused', refusal: { kind: 'not-a-message' } });
     const room = this.load();
     const m = message.value;
+    if (m.type === 'account') return this.sitAs(ws, m.accessToken);
     if (m.type === 'deal') {
       const dealt = deal(room.table, seat, freshSeed());
       if (!dealt.ok) return send(ws, { type: 'refused', refusal: dealt.refusal });
-      const saved = { ...room, table: dealt.value };
-      this.save(saved);
+      const saved = this.save({ ...room, table: dealt.value, gameId: crypto.randomUUID() });
       this.broadcast(saved);
       // A bot may be dealt the first turn, and a seat that is away may come to have it.
       return this.settle(this.playBots(saved), null);
@@ -166,8 +210,7 @@ export class Table extends DurableObject<object> {
     if (m.type === 'add-bot') {
       const added = addBot(room.table, seat, m.level, m.name);
       if (!added.ok) return send(ws, { type: 'refused', refusal: added.refusal });
-      const saved = { ...room, table: added.value };
-      this.save(saved);
+      const saved = this.save({ ...room, table: added.value });
       this.broadcast(saved);
       // Presence has one seat more, a bot's, which no device will ever hold.
       return this.settle(saved, null);
@@ -189,8 +232,7 @@ export class Table extends DurableObject<object> {
     if (m.type === 'cancel') {
       const cancelled = cancel(room.table, seat);
       if (!cancelled.ok) return send(ws, { type: 'refused', refusal: cancelled.refusal });
-      const saved = { ...room, table: cancelled.value, stall: null };
-      this.save(saved);
+      const saved = this.save({ ...room, table: cancelled.value, stall: null });
       this.broadcast(saved);
       return this.settle(saved, null);
     }
@@ -204,8 +246,7 @@ export class Table extends DurableObject<object> {
         m.yes,
       );
       if (!voted.ok) return send(ws, { type: 'refused', refusal: voted.refusal });
-      const saved = { ...room, table: voted.value.table, stall: voted.value.stall };
-      this.save(saved);
+      const saved = this.save({ ...room, table: voted.value.table, stall: voted.value.stall });
       // Every message is answered to its sender with one view or one refusal (KUB-34): a vote
       // that did not carry changed no table, so its answer is the sender's view alone.
       if (voted.value.drew === null) sendView(ws, saved, seat);
@@ -214,8 +255,7 @@ export class Table extends DurableObject<object> {
     }
     const applied = apply(room.table, seat, m);
     if (!applied.ok) return send(ws, { type: 'refused', refusal: applied.refusal });
-    const saved = { ...room, table: applied.value.table };
-    this.save(saved);
+    const saved = this.save({ ...room, table: applied.value.table });
     if (applied.value.drew === null) this.broadcast(saved);
     else this.tellDraw(saved, applied.value.drew);
     // The turn may have passed to a bot, or past the bots to a seat that is away, whose minute
@@ -223,17 +263,74 @@ export class Table extends DurableObject<object> {
     this.settle(this.playBots(saved), null);
   }
 
-  override webSocketClose(ws: WebSocket): void {
-    this.settle(this.load(), ws);
+  /**
+   * Records whose account sits in the socket's seat. The id is the project's answer about the
+   * token, never anything the page said. A token the project refuses unsets the seat; no answer
+   * leaves it as it was.
+   */
+  private async sitAs(ws: WebSocket, accessToken: string | null): Promise<void> {
+    let account: string | null = null;
+    if (accessToken !== null) {
+      if (this.keeping === null) return;
+      const who = await whoIs(this.keeping, accessToken, fetcher);
+      if (who.kind === 'unknown') return;
+      if (who.kind === 'account') account = who.id;
+    }
+    // Both read again: while the project answered, the table may have moved on, and a bot taken
+    // off may have moved this seat up (KUB-54). Only an open socket is moved with it, so one that
+    // has closed no longer says which seat it was; its device says who it is when it is back.
+    if (ws.readyState !== WebSocket.OPEN) return;
+    const attached = parse(attachmentSchema, ws.deserializeAttachment());
+    if (!attached.ok) return;
+    const room = this.load();
+    const { seat } = attached.value;
+    if ((room.accounts[seat] ?? null) !== account) this.save(withAccount(room, seat, account));
   }
 
-  override webSocketError(ws: WebSocket): void {
+  /** Sends the project a game this event finished, and sets the alarm if it was not taken. */
+  private async keepQueued(): Promise<void> {
+    if (!this.queued) return;
+    this.queued = false;
+    if ((await this.keep()) && (await this.ctx.storage.getAlarm()) === null) {
+      await this.ctx.storage.setAlarm(Date.now() + RETRY_KEEP_MS);
+    }
+  }
+
+  /**
+   * Sends the project every game it has not taken yet, one request a game. True when some are
+   * still waiting, to be tried again; those older than a day are given up on. The room is read
+   * again after each answer, since the table plays on meanwhile.
+   */
+  private async keep(): Promise<boolean> {
+    if (this.keeping === null) return false;
+    const now = Date.now();
+    let waiting = false;
+    for (const { gameId, rows } of unkeptGames(this.load(), now)) {
+      const outcome = await keepRows(this.keeping, rows, fetcher);
+      if (outcome === 'retry') waiting = true;
+      else this.save(withoutGame(this.load(), gameId));
+    }
+    const room = this.load();
+    const kept = withoutGivenUp(room, now);
+    if (kept.unkept.length < room.unkept.length) this.save(kept);
+    return waiting;
+  }
+
+  /** Someone leaving can end a game: the last one not yet agreed to draw for an away seat. */
+  override async webSocketClose(ws: WebSocket): Promise<void> {
     this.settle(this.load(), ws);
+    await this.keepQueued();
+  }
+
+  override async webSocketError(ws: WebSocket): Promise<void> {
+    this.settle(this.load(), ws);
+    await this.keepQueued();
   }
 
   /**
    * The sweep: closes every socket that has not pinged for too long, tells the table, and
-   * comes back while anyone is still connected.
+   * comes back while anyone is still connected. It also tries again to keep any finished game
+   * the project did not take, and comes back for that too.
    */
   override async alarm(): Promise<void> {
     const now = Date.now();
@@ -244,7 +341,10 @@ export class Table extends DurableObject<object> {
     // and a page that missed a frame catches up: one small frame a seat each 15 s.
     const held = room.stall !== null && awayOffer(room.stall, this.here(room, null), now) !== null;
     if (quiet.length > 0 || held) this.settle(room, null);
+    this.queued = false;
+    const waiting = await this.keep();
     if (this.open(null).length > 0) await this.ctx.storage.setAlarm(now + SWEEP_EVERY_MS);
+    else if (waiting) await this.ctx.storage.setAlarm(now + RETRY_KEEP_MS);
   }
 
   /**
@@ -277,8 +377,7 @@ export class Table extends DurableObject<object> {
     const settled = settleAway(room.table, room.stall, here, now);
     let saved = room;
     if (settled.table !== room.table || settled.stall !== room.stall) {
-      saved = { ...room, table: settled.table, stall: settled.stall };
-      this.save(saved);
+      saved = this.save({ ...room, table: settled.table, stall: settled.stall });
     }
     if (settled.drew !== null) {
       this.tellDraw(saved, settled.drew, except);
@@ -305,8 +404,7 @@ export class Table extends DurableObject<object> {
     for (let turns = 0; turns < saved.table.names.length; turns++) {
       const played = botTurn(saved.table);
       if (played === null) break;
-      saved = { ...saved, table: played.table };
-      this.save(saved);
+      saved = this.save({ ...saved, table: played.table });
       const told: TableMessage = { type: 'bot-turn', seat: played.seat, moves: played.moves };
       for (const open of this.open(except)) send(open.ws, told);
       if (played.drew === null) this.broadcast(saved, except);

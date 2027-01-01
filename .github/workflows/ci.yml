@@ -110,8 +110,33 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/setup
+      # The Worker's one secret, CruciNora's Supabase secret key, which lets the host keep a
+      # finished game for each signed-in seat (KUB-38). Uploaded with the deploy rather than by
+      # `wrangler secret put`, which would deploy from wherever it ran (invariant 5). Until the
+      # `production` environment has it, nothing is uploaded and the host keeps nothing; a
+      # secret already uploaded stays, since a deploy never deletes one. Written by node from
+      # the environment, so the value never passes through the shell.
+      - name: Write the Worker's secrets
+        env:
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+        run: |
+          node -e '
+            const key = process.env.SUPABASE_SERVICE_KEY ?? "";
+            if (key === "") {
+              console.log("No SUPABASE_SERVICE_KEY: the host will keep no games.");
+            } else {
+              const out = JSON.stringify({ SUPABASE_SERVICE_KEY: key });
+              require("node:fs").writeFileSync(process.argv[1], out, { mode: 0o600 });
+              console.log("SUPABASE_SERVICE_KEY: uploading with the deploy.");
+            }
+          ' "$RUNNER_TEMP/game-secrets.json"
       # The wrangler pinned in package.json, so a deploy uses the same build as the tests.
-      - run: pnpm exec wrangler deploy --config apps/game/wrangler.jsonc
+      - run: |
+          secrets=()
+          if [ -f "$RUNNER_TEMP/game-secrets.json" ]; then
+            secrets=(--secrets-file "$RUNNER_TEMP/game-secrets.json")
+          fi
+          pnpm exec wrangler deploy --config apps/game/wrangler.jsonc "${secrets[@]}"
 
   # Every address the site is served from, held to the game host just deployed (KUB-47). The
   # site moved to norikub.crucinora.com while SITE_ORIGINS still named only norikub.vercel.app,

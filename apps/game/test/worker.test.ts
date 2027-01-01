@@ -1,5 +1,9 @@
+import { createServer } from 'node:http';
+import type { IncomingHttpHeaders } from 'node:http';
+
 import { createTestHarness } from 'wrangler';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { z } from 'zod';
 
 import { parse } from '../../../packages/core/src/parse.ts';
 import {
@@ -12,6 +16,7 @@ import {
   type TableClientMessage,
   type TableMessage,
 } from '../../../packages/core/src/protocol.ts';
+import { resultRowSchema } from '../../../packages/core/src/results.ts';
 import type { TableView } from '../../../packages/core/src/table.ts';
 import { probeOrigin } from '../src/probe.ts';
 
@@ -24,18 +29,68 @@ import { probeOrigin } from '../src/probe.ts';
 
 const SITE = 'http://localhost:5173';
 
+/**
+ * CruciNora's Supabase project, as far as the host uses it (`KUB-38`): the auth server says whose
+ * a token is, and `norikub.results` takes the rows. A stand-in in this process, so the test sees
+ * exactly what the Worker sent, and nothing reaches a real project.
+ */
+const ACCOUNTS: Record<string, string> = {
+  'token-nora': '11111111-1111-1111-1111-111111111111',
+  'token-kit': '22222222-2222-2222-2222-222222222222',
+};
+const SERVICE_KEY = 'sb_secret_test_harness';
+const project: {
+  /** Every token the auth server was asked about. */
+  asked: string[];
+  /** Every insert into norikub.results, taken or not. */
+  sent: { headers: IncomingHttpHeaders; rows: unknown }[];
+  /** What the next inserts are answered; 201 once it runs out. */
+  answers: number[];
+} = { asked: [], sent: [], answers: [] };
+const fakeProject = createServer((req, res) => {
+  const bearer = req.headers.authorization?.replace(/^Bearer /, '') ?? '';
+  if (req.url === '/auth/v1/user' && req.headers['apikey'] === SERVICE_KEY) {
+    project.asked.push(bearer);
+    const id = ACCOUNTS[bearer];
+    res.writeHead(id === undefined ? 401 : 200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(id === undefined ? { code: 'bad_jwt' } : { id }));
+    return;
+  }
+  if (req.url === '/rest/v1/results' && req.method === 'POST') {
+    let body = '';
+    req.on('data', (chunk: Buffer) => (body += chunk.toString()));
+    req.on('end', () => {
+      project.sent.push({ headers: req.headers, rows: JSON.parse(body) });
+      res.writeHead(project.answers.shift() ?? 201).end();
+    });
+    return;
+  }
+  res.writeHead(404).end();
+});
+
 const harness = createTestHarness();
 let base: URL;
 
 beforeAll(async () => {
+  await new Promise<void>((resolve) => fakeProject.listen(0, '127.0.0.1', resolve));
+  const address = fakeProject.address();
+  if (address === null || typeof address === 'string') throw new Error('no port');
   await harness.update({
     root: new URL('..', import.meta.url).pathname,
-    workers: [{ configPath: 'wrangler.jsonc' }],
+    workers: [
+      {
+        configPath: 'wrangler.jsonc',
+        // Over the production project in wrangler.jsonc, and anything in a local .dev.vars.
+        vars: { SUPABASE_URL: `http://127.0.0.1:${address.port}` },
+        secrets: { SUPABASE_SERVICE_KEY: SERVICE_KEY },
+      },
+    ],
   });
   base = (await harness.listen()).url;
 }, 60_000);
 afterAll(async () => {
   await harness.close();
+  fakeProject.close();
 });
 
 let tables = 0;
@@ -592,4 +647,92 @@ describe('a cancelled table', () => {
     });
     for (const seat of [nora, kit, back]) seat.close();
   });
+});
+
+describe('a finished game (KUB-38)', () => {
+  /** Two friends who only ever draw: the pool runs out, both pass, and the lowest rack wins. */
+  async function playToTheEnd(seats: readonly Seat[]) {
+    const [first] = seats;
+    if (first === undefined) throw new Error('no seats');
+    for (let turn = 0; first.playing().status.kind === 'playing'; turn++) {
+      if (turn > 200) throw new Error('the game never ended');
+      const before = first.views().length;
+      await seats[first.playing().current]?.send({ type: 'draw', pick: null });
+      await first.until((s) => s.views().length > before);
+    }
+    const { status } = first.playing();
+    if (status.kind !== 'over') throw new Error('not over');
+    return status;
+  }
+  const rowsOf = (sent: { rows: unknown } | undefined) => {
+    const rows = parse(z.array(resultRowSchema), sent?.rows);
+    if (!rows.ok) throw new Error(`a row the table would refuse: ${rows.issues.join('; ')}`);
+    return rows.value;
+  };
+
+  it('is kept for each seat signed in, by the seat they hold at the end, and sent again if it was not taken', async () => {
+    const code = freshCode();
+    const nora = new Seat(code, (await seatAt(code, 'Nora')).token);
+    await nora.until((s) => s.views().length > 0);
+    // Kit sits down after a bot, says who they are, and moves up a seat when it is taken off.
+    await nora.send({ type: 'add-bot', level: 'easy', name: 'Tatum' });
+    await nora.until((s) => s.lastView().names.length === 2);
+    const kit = new Seat(code, (await seatAt(code, 'Kit')).token);
+    const bo = new Seat(code, (await seatAt(code, 'Bo')).token);
+    await nora.send({ type: 'account', accessToken: 'token-nora' });
+    await kit.send({ type: 'account', accessToken: 'token-kit' });
+    // Bo claims a token the project never issued.
+    await bo.send({ type: 'account', accessToken: 'token-forged' });
+    await nora.until(() =>
+      ['token-nora', 'token-kit', 'token-forged'].every((t) => project.asked.includes(t)),
+    );
+    await nora.send({ type: 'remove-bot', seat: 1 });
+    await nora.until((s) => s.lastView().names.length === 3);
+
+    project.answers = [503];
+    const seats = [nora, kit, bo];
+    await nora.send({ type: 'deal' });
+    for (const s of seats) await s.until((t) => t.lastView().phase === 'playing');
+    const ended = await playToTheEnd(seats);
+    await nora.until(() => project.sent.length === 1);
+    const [first] = project.sent;
+    expect(first?.headers['apikey']).toBe(SERVICE_KEY);
+    expect(first?.headers['content-profile']).toBe('norikub');
+    const players = [ACCOUNTS['token-nora'], ACCOUNTS['token-kit'], null];
+    const row = {
+      names: ['Nora', 'Kit', 'Bo'],
+      players,
+      bots: [],
+      winner: ended.winner,
+      scores: ended.scores,
+      ending: 'pool-exhausted',
+    };
+    expect(rowsOf(first)).toEqual([
+      expect.objectContaining({ ...row, user_id: players[0], seat: 0 }),
+      expect.objectContaining({ ...row, user_id: players[1], seat: 1 }),
+    ]);
+
+    // The next game is a new one, and the one the project did not take goes with it. Kit has
+    // signed out, and is not kept for it.
+    await kit.send({ type: 'account', accessToken: null });
+    await nora.send({ type: 'deal' });
+    for (const s of seats) await s.until((t) => t.playing().status.kind === 'playing');
+    await playToTheEnd(seats);
+    await nora.until(() => project.sent.length === 3);
+    const [, again, second] = project.sent;
+    expect(again?.rows).toEqual(first?.rows);
+    expect(rowsOf(second)).toEqual([
+      expect.objectContaining({ user_id: players[0], players: [players[0], null, null] }),
+    ]);
+    expect(rowsOf(second)[0]?.game_id).not.toBe(rowsOf(first)[0]?.game_id);
+
+    // Who is signed in is the host's to know: no seat is ever sent an account or a token.
+    for (const s of seats) {
+      const frames = s.frames.join();
+      for (const secret of [...Object.keys(ACCOUNTS), ...Object.values(ACCOUNTS)]) {
+        expect(frames).not.toContain(secret);
+      }
+      s.close();
+    }
+  }, 40_000);
 });

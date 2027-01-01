@@ -43,6 +43,13 @@ export const SITE_REFUSED = 'site';
  * messages of a turn being played (`apply` in `table.ts`), from the seat whose turn it is.
  * `draw-for-away` is a seat's answer to "Draw a tile for <name>?" (`KUB-37`, `away.ts`): yes,
  * or no to take back a yes.
+ *
+ * `account` says whose seat this is (`KUB-38`, as Hanora's `HAN-23`): the device's Supabase access
+ * token, or null when nobody is signed in. A finished game is kept for the account the token
+ * belongs to, which the host asks the project's auth server rather than taking an id from the
+ * page, since a page could name anyone's. It rides the socket rather than the join, so that
+ * signing in after sitting down counts too and a token is never in a URL, where logs keep it.
+ * It is the one message the host does not answer: it changes nothing any seat is shown.
  */
 export const tableClientMessageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('deal') }).readonly(),
@@ -58,6 +65,12 @@ export const tableClientMessageSchema = z.discriminatedUnion('type', [
    */
   z.object({ type: z.literal('remove-bot'), seat: z.number().int().min(0) }).readonly(),
   z.object({ type: z.literal('draw-for-away'), yes: z.boolean() }).readonly(),
+  z
+    .object({
+      type: z.literal('account'),
+      accessToken: z.string().min(1).max(8192).nullable(),
+    })
+    .readonly(),
   ...turnMessageSchema.options,
 ]);
 export type TableClientMessage = z.infer<typeof tableClientMessageSchema>;

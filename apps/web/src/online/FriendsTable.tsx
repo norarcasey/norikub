@@ -9,6 +9,7 @@ import type { JoinResponse } from '@norikub/core/protocol';
 import { displayNameSchema, MAX_SEATS, refusalSchema } from '@norikub/core/table';
 import { z } from 'zod';
 
+import { seatAccount, tellAccount } from '../account/seatAccount.ts';
 import type { Actions } from '../table/board.ts';
 import { MenuButton, MenuDrawer } from '../Menu.tsx';
 import { TableScreen } from '../table/GameScreen.tsx';
@@ -40,6 +41,9 @@ import type { Link } from './link.ts';
 import { forgetSeat, keepSeat, keptSeat, tableCodeOf } from './seat.ts';
 import type { KeptSeat } from './seat.ts';
 import './friends.css';
+
+/** Who this device is signed in as, or null in a build with no accounts (KUB-38). */
+const signedIn = seatAccount();
 
 /**
  * What `/t/…` shows: the table its code names, or why there is none. `server` is the game
@@ -94,7 +98,10 @@ export function FriendsTable({ code, server }: { code: string; server: URL }) {
     if (token === null) return;
     const link = new TableLink(tableSocketUrl(server, code, token), {
       link: setLink,
-      reconnected: () => setFriends(reconnected),
+      reconnected: () => {
+        setFriends(reconnected);
+        void tellAccount(link, signedIn);
+      },
       message: (message) => setFriends((state) => received(state, message)),
       lostSeat: () => {
         forgetSeat(code);

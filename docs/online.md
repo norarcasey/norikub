@@ -177,10 +177,11 @@ down again" from "try again". A device that loses its token (cleared site data) 
 
 The ticket said online play needs sign-in first. It does not, as Hanora found: a seat is a
 token, not an account. **Sign-in (`KUB-29`) is needed only to keep results between games**,
-which is what a friends' leaderboard (`KUB-13`) is built from. Hanora's route for that is
-`HAN-23`: a seat says whose it is with its access token, the object asks CruciNora's project
-whose that is, and the move that ends the game writes one row per signed-in seat to the app's
-schema, with the service key as a Worker secret uploaded by `deploy-game`.
+which is what the friends' leaderboard (`KUB-13`) is built from. Built in `KUB-38`, 1 Jan 2027, as
+Hanora's `HAN-23` (`docs/supabase.md`, "What is kept"): a seat says whose it is with its access
+token, the object asks CruciNora's project whose that is, and however the game ends (a turn, a
+draw for an away seat, a bot's turn) the object writes one row per signed-in seat to
+`norikub.results`, with the service key as a Worker secret uploaded by `deploy-game`.
 
 ## Who is here, and a player who is away
 
@@ -294,4 +295,5 @@ Filed from `KUB-12`, in order:
    above.
 6. `KUB-37` A player who is away does not stall the table (Nora's choice). Built: see "A
    player who is away on their turn", above.
-7. `KUB-38` Finished online games kept for signed-in seats, after `KUB-29`, for `KUB-13`.
+7. `KUB-38` Finished online games kept for signed-in seats, after `KUB-29`, for `KUB-13`. Built: see
+   "Who you are", above.

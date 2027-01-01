@@ -27,5 +27,10 @@
     // test/siteOrigins.test.ts on the Mac app's home (KUB-47). Supabase's redirect list is
     // the one copy nothing checks.
     "SITE_ORIGINS": "https://norikub.crucinora.com, https://norikub.vercel.app",
+    // CruciNora's Supabase project, where a finished game is kept for each signed-in seat
+    // (KUB-38). Public: it is in every page's bundle. Its secret key, SUPABASE_SERVICE_KEY, is a
+    // Worker secret that CI's deploy-game uploads with each deploy; until it is set the host
+    // keeps nothing. Locally, `pnpm db:env` points both at CruciNora's stack in .dev.vars.
+    "SUPABASE_URL": "https://nzllyfgwxiszuhuncvjm.supabase.co",
   },
 }

@@ -14,6 +14,8 @@
  * one is the default. Point it at a worktree when the migration Norikub needs is not on
  * CruciNora's `main` yet.
  *
+ * It also writes apps/game/.dev.vars, the game host's project and secret key (KUB-38).
+ *
  * The .env.local is gitignored, and holds only the two public values the browser gets anyway.
  * Rewritten rather than edited, because the only thing it is for is this. In a worktree of
  * Norikub it is written there too, which is why .worktreeinclude does not copy the main
@@ -67,3 +69,16 @@ if (!url || !key) {
 const target = join(process.cwd(), 'apps', 'web', '.env.local');
 writeFileSync(target, `VITE_SUPABASE_URL=${url}\nVITE_SUPABASE_ANON_KEY=${key}\n`);
 console.log(`Wrote apps/web/.env.local for ${url}, CruciNora's stack at ${crucinora}.`);
+
+// The game host keeps a finished game for each signed-in seat (KUB-38), as service_role, so
+// `wrangler dev` gets the stack's secret key too, in .dev.vars, which overrides the production
+// project wrangler.jsonc names. Gitignored. The local stack's key is a fixed demo value, but a
+// file of secrets is still never one that git sees.
+const secret = values.get('SECRET_KEY') ?? values.get('SERVICE_ROLE_KEY');
+if (!secret) {
+  console.error('`supabase status` printed no secret key, so the game host will keep no games.');
+  process.exit(1);
+}
+const devVars = join(process.cwd(), 'apps', 'game', '.dev.vars');
+writeFileSync(devVars, `SUPABASE_URL=${url}\nSUPABASE_SERVICE_KEY=${secret}\n`, { mode: 0o600 });
+console.log('Wrote apps/game/.dev.vars, so the game host keeps finished games there.');

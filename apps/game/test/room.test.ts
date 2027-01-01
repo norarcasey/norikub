@@ -1,14 +1,21 @@
 import { describe, expect, it } from 'vitest';
 
-import { addBot } from '../../../packages/core/src/table.ts';
+import { finish } from '../../../packages/core/src/game.ts';
+import { addBot, deal } from '../../../packages/core/src/table.ts';
 import { isStale, presence, STALE_AFTER_MS } from '../src/presence.ts';
 import {
   joinRoom,
+  KEEP_TRYING_MS,
   newRoom,
   readRoom,
   removeBotFromRoom,
   seatAfterRemoving,
   seatOf,
+  unkeptGames,
+  withAccount,
+  withFinishedGame,
+  withoutGame,
+  withoutGivenUp,
   type Room,
 } from '../src/room.ts';
 
@@ -115,5 +122,72 @@ describe('who is here', () => {
     const heard = since + 60_000;
     expect(isStale(heard + STALE_AFTER_MS, { seat: 0, since, heard })).toBe(false);
     expect(isStale(heard + STALE_AFTER_MS + 1, { seat: 0, since, heard })).toBe(true);
+  });
+});
+
+describe('a finished game in the room (KUB-38)', () => {
+  const NORA = '11111111-1111-1111-1111-111111111111';
+  const KIT = '22222222-2222-2222-2222-222222222222';
+  const GAME = '0b0e6a52-5f0c-4b8e-9d0e-3f5a2c1d7e90';
+  const now = new Date('2027-01-01T12:00:00Z');
+
+  function dealtRoom(): Room {
+    const two = sat(sat(newRoom(), 't-nora', 'Nora'), 't-kit', 'Kit');
+    const dealt = deal(two.table, 0, 7);
+    if (!dealt.ok) throw new Error('not dealt');
+    const room = withAccount(withAccount(two, 1, KIT), 0, NORA);
+    return { ...room, table: dealt.value, gameId: GAME };
+  }
+  function overRoom(): Room {
+    const room = dealtRoom();
+    if (room.table.phase !== 'playing') throw new Error('not dealt');
+    const game = finish(room.table.game, 1, 'rack-emptied');
+    return { ...room, table: { ...room.table, game } };
+  }
+
+  it('reads a room stored before games were kept as one with nobody signed in', () => {
+    const { table, tokens, stall } = sat(newRoom(), 't-nora', 'Nora');
+    const read = readRoom(JSON.stringify({ table, tokens, stall }));
+    expect(read).toMatchObject({ accounts: [], gameId: null, unkept: [] });
+  });
+
+  it('queues a row an account when the game is over, once, and reads it back', () => {
+    const playing = dealtRoom();
+    expect(withFinishedGame(playing, now)).toBe(playing);
+    const queued = withFinishedGame(overRoom(), now);
+    expect(queued.unkept.map((row) => [row.user_id, row.winner])).toEqual([
+      [NORA, 1],
+      [KIT, 1],
+    ]);
+    // Stored again, as every later message does: the same game is not queued twice.
+    expect(withFinishedGame(queued, now)).toBe(queued);
+    expect(readRoom(JSON.stringify(queued))).toEqual(queued);
+  });
+
+  it('moves each account up with its seat when a bot before it is taken off', () => {
+    const nora = sat(newRoom(), 't-nora', 'Nora');
+    const withBot = addBot(nora.table, 0, 'easy', 'Tatum');
+    if (!withBot.ok) throw new Error('no bot');
+    const room = withAccount(sat({ ...nora, table: withBot.value }, 't-kit', 'Kit'), 2, KIT);
+    expect(room.accounts).toEqual([null, null, KIT]);
+    const removed = removeBotFromRoom(room, 0, 1);
+    if (!removed.ok) throw new Error('not removed');
+    expect(removed.value.accounts).toEqual([null, KIT]);
+  });
+
+  it('batches what is waiting by game, drops one that landed, and gives up after a day', () => {
+    const first = withFinishedGame(overRoom(), now);
+    const OTHER = '0b0e6a52-5f0c-4b8e-9d0e-3f5a2c1d7e91';
+    const later = new Date(now.getTime() + 60_000);
+    const both = withFinishedGame({ ...first, gameId: OTHER }, later);
+    const at = later.getTime();
+    expect(unkeptGames(both, at).map((g) => [g.gameId, g.rows.length])).toEqual([
+      [GAME, 2],
+      [OTHER, 2],
+    ]);
+    expect(unkeptGames(withoutGame(both, GAME), at).map((g) => g.gameId)).toEqual([OTHER]);
+    const aDayOn = now.getTime() + KEEP_TRYING_MS + 1;
+    expect(unkeptGames(both, aDayOn).map((g) => g.gameId)).toEqual([OTHER]);
+    expect(withoutGivenUp(both, aDayOn).unkept).toHaveLength(2);
   });
 });

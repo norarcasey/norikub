@@ -12,6 +12,29 @@ A game against the bots needs none of it: it is played and kept on the device
 (`apps/web/src/device/`). Supabase is for what is worth keeping beyond one device — games
 against friends, results, a leaderboard between friends — and only for a player who signs in.
 
+## What is kept: `norikub.results`
+
+Every finished friends' game, one row for each player who was signed in at the table (`KUB-38`,
+1 Jan 2027, as Hanora's `HAN-23`): everyone's names and scores, who won, how it ended, which seats
+were bots, which account held each seat, and a `game_id` the rows of one game share.
+
+**The game host writes it, never the page.** A result is the whole table's, so a page writing its
+own would let one friend write themselves a win.
+
+- A seat says whose it is by sending its **access token** on the socket
+  (`{ type: 'account', accessToken }`) each time one opens. The
+  host asks the project's auth server (`GET /auth/v1/user`) whose token that is, and keeps the
+  answer in the room, by seat, never in a view.
+- Storing a table whose game is over queues one row per account (`apps/game/src/room.ts`,
+  `withFinishedGame`), and the host inserts them as `service_role`, one request a game. Rows the
+  project did not take wait in the room, and the alarm tries again for a day.
+- `authenticated` holds SELECT on its own rows and nothing else; `service_role` holds INSERT and
+  nothing else. A retry that lands on rows already there is refused as a duplicate, a 409, which
+  the host reads as kept.
+
+What a friend learns of another's account is the opaque id in `players`, and only after finishing
+a game with them. Email addresses are in no row and no view.
+
 ## Where Norikub's migrations live: CruciNora's repository
 
 Not here. Since `CRU/CRU-24` (17 Nov 2026), `~/src/crucinora` is the one place the shared
@@ -68,6 +91,13 @@ In this order; none of it can be done from the repo.
    from the same environment. Until they exist the build has no Supabase and the page plays
    as before (`apps/web/src/env.ts`).
 
+5. **The same environment**: `SUPABASE_SERVICE_KEY`, a **secret key** from CruciNora's Project
+   Settings → API Keys (`sb_secret_…`), made for Norikub alone so that it can be revoked without
+   touching another game. It is what lets the game host keep a finished game (`KUB-38`), and unlike
+   the two above it is a real secret: it bypasses row-level security for the whole project. CI's
+   `deploy-game` uploads it with each deploy, so it is never `wrangler secret put` from a laptop
+   (invariant 5). Until it exists the host keeps nothing and plays as before.
+
 **Not needed while sign-in is by code**: Norikub's origin in Authentication → URL
 Configuration. A code is typed, not followed, so no redirect lands on Norikub's site.
 
@@ -83,7 +113,7 @@ six repositories; CruciNora's `docs/supabase.md`, "One sign-in", is the map.
 
 ```bash
 (cd ~/src/crucinora && npm run db:start)   # CruciNora's stack, the one local stack
-pnpm db:env                                # apps/web/.env.local pointing at it
+pnpm db:env                                # apps/web/.env.local and apps/game/.dev.vars, pointing at it
 pnpm dev
 ```
 
