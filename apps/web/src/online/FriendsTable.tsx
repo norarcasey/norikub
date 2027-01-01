@@ -32,6 +32,7 @@ import {
   sendTurn,
   takeBackTurn,
 } from './friends.ts';
+import { recordPlay, useFinishCounted } from '../plays.ts';
 import type { Friends, Sent } from './friends.ts';
 import { tableJoinUrl, tableSocketUrl } from './gameServer.ts';
 import { TableLink } from './link.ts';
@@ -80,6 +81,9 @@ export function FriendsTable({ code, server }: { code: string; server: URL }) {
   // A cancelled table has nothing more to say: the socket closes, and the seat is forgotten so
   // this device stops offering the way back to it (KUB-52).
   const cancelled = friends.host?.phase === 'cancelled';
+  useFinishCounted(
+    friends.host?.phase === 'playing' ? friends.host.view.status.kind === 'over' : null,
+  );
   const token = cancelled ? null : (kept?.token ?? null);
 
   useEffect(() => {
@@ -159,6 +163,12 @@ export function FriendsTable({ code, server }: { code: string; server: URL }) {
     if (socket.current?.send(sent.send) === true) setFriends(sent.state);
   };
 
+  // A turn given up to the host is the play counted, not each tile slid about on the way.
+  const endTurn = (sent: Sent) => {
+    recordPlay('play');
+    dispatch(sent);
+  };
+
   const host = friends.host;
   const status = link === 'lost' ? <span className="link-lost">Reconnecting…</span> : null;
   if (host === null) {
@@ -194,8 +204,8 @@ export function FriendsTable({ code, server }: { code: string; server: URL }) {
     place: (m, spot) => dispatch(placeTile(friends, m, spot)),
     send: (tileIds, target) => dispatch(sendTiles(friends, tileIds, target)),
     takeBack: () => dispatch(takeBackTurn(friends)),
-    endTurn: () => dispatch(sendTurn(friends, { type: 'end-turn' })),
-    draw: (pick) => dispatch(sendTurn(friends, { type: 'draw', pick: pick ?? null })),
+    endTurn: () => endTurn(sendTurn(friends, { type: 'end-turn' })),
+    draw: (pick) => endTurn(sendTurn(friends, { type: 'draw', pick: pick ?? null })),
   };
   // The first seat deals the next game for the same seats, as it dealt this one.
   const next =

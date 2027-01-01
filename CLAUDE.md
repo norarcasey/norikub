@@ -50,7 +50,10 @@ The short list. Violating one is a bug even if every test passes. Each says why 
    CruciNora's tables in `public`, the other games' schemas, the auth settings, the signup
    switch and the email templates are theirs: a change to them is a `CRU` ticket. Every client
    request names the schema. Why: five apps share the project, and a request that named none
-   would read CruciNora's tables.
+   would read CruciNora's tables. One exception, CruciNora's own
+   function for it: `apps/web/src/plays.ts` tells `public.record_play` that somebody opened,
+   played or finished a game, so the stats page can count players who never sign in (Nora,
+   1 Jan 2027, `CRU/CRU-62`).
 9. **Row-level security on every table in `norikub`, forced, default deny, with the policy in
    the same migration as the table.** Written from CruciNora's
    `supabase/patterns/owned_table.sql`; its `npm run db:verify` and CI `schema` job check every

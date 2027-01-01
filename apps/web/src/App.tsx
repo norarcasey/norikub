@@ -11,6 +11,7 @@ import { standing } from '@norikub/core/match';
 
 import { Landing } from './Landing.tsx';
 import { MenuButton, MenuDrawer } from './Menu.tsx';
+import { recordPlay, useFinishCounted } from './plays.ts';
 import { UpdateNotice } from './pwa/UpdateNotice.tsx';
 import { GameScreen } from './table/GameScreen.tsx';
 import { GameSetup } from './table/GameSetup.tsx';
@@ -64,6 +65,7 @@ export function App({
     setMenuOpen(false);
     open(true);
   };
+  useFinishCounted(session === null ? null : session.game.status.kind === 'over');
   const [tableCode] = useState(() => newTableCode());
   const [backTo] = useState(lastTable);
   const change = (next: Session) => {
@@ -101,7 +103,10 @@ export function App({
       <h1 className="visually-hidden">Norikub</h1>
       <GameScreen
         session={session}
-        onChange={change}
+        onChange={(next) => {
+          recordPlay('play');
+          change(next);
+        }}
         onNewGame={deal}
         onNextGame={next}
         barEnd={

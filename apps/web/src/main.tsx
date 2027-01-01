@@ -7,6 +7,7 @@ import { FriendsPage } from './online/FriendsTable.tsx';
 import { gameServer } from './online/gameServer.ts';
 import { isTablePath } from './online/seat.ts';
 import { UpdateNotice } from './pwa/UpdateNotice.tsx';
+import { recordPlay } from './plays.ts';
 import './pwa/shell.css';
 import { watchForStaleChunks } from './pwa/staleChunks.ts';
 import { watchForUpdates } from './pwa/updates.ts';
@@ -19,6 +20,7 @@ if (!root) throw new Error('index.html has no #root element');
 watchForStaleChunks();
 watchForUpdates();
 watchVisibility();
+recordPlay('open');
 
 // A friends' table is its own page: it plays on the game host, not on the device, so it
 // reads nothing of the saved bot game and leaves it as it was (KUB-34).
