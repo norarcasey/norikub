@@ -54,9 +54,9 @@ export function accountOf(auth: GoTrueClient, captcha = captchaToken): Account {
     // panel need not know whether this address already had an account.
     verifyCode: async (email, token) =>
       outcome(await auth.verifyOtp({ email, token, type: 'email' })),
-    // Local, not the default `global`: the account is shared with CruciNora, Nordle and
-    // Hanora, and a global sign-out revokes every session it has, signing the player out of
-    // all of them. Signed in per site is per site both ways (Nora, 21 Oct 2026).
+    // Local, not the default `global`, which would end every session the account has, on other
+    // devices and in CruciNora's iPhone app. This browser's session is one for crucinora.com and
+    // all its games, so this signs out of them all here (CRU/CRU-69).
     signOut: async () => outcome(await auth.signOut({ scope: 'local' })),
   };
 }

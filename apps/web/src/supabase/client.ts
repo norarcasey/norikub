@@ -3,6 +3,7 @@ import { PostgrestClient } from '@supabase/postgrest-js';
 
 import { env } from '../env.ts';
 import { AUTH_STORAGE_KEY } from './session.ts';
+import { followSignOut, sharedStorage } from './sharedSession.ts';
 
 /**
  * The Supabase client, assembled from the two pieces an app like this uses.
@@ -15,9 +16,10 @@ import { AUTH_STORAGE_KEY } from './session.ts';
  * decision rests on them — a request carrying the wrong bearer is either an empty screen
  * or somebody else's rows — so client.test.ts asserts each one.
  *
- * The session lives in localStorage, which is per origin. Nothing here sets a cookie. The
- * account is the player's CruciNora account, the project being shared; the session is not,
- * so a player signs in once on each site, as on Hanora and Nordle.
+ * The account is the player's CruciNora account, the project being shared, and so is the session:
+ * signed in on crucinora.com or any game there is signed in on all of them, and so is signing
+ * out (Nora, CRU/CRU-69, in place of a sign-in per site). `sharedSession.ts` keeps it, in a
+ * cookie for the whole domain. Anywhere else, a dev server included, it is in localStorage.
  */
 if (env === null) {
   // Reached only by an import that skipped the `env !== null` check. Whatever first imports
@@ -34,11 +36,13 @@ export const auth = new AuthClient({
   // both, which is what lets a stranger reach the sign-in endpoint at all.
   headers: { Authorization: `Bearer ${key}`, apikey: key },
   storageKey: AUTH_STORAGE_KEY,
+  storage: sharedStorage(AUTH_STORAGE_KEY),
   persistSession: true,
   autoRefreshToken: true,
   detectSessionInUrl: true,
   flowType: 'pkce',
 });
+followSignOut(auth, AUTH_STORAGE_KEY);
 
 /**
  * Every data request carries the key, and the signed-in user's token when there is one.

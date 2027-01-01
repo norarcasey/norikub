@@ -1,5 +1,7 @@
 import { useEffect, useRef } from 'react';
 
+import { sharedStorage } from './supabase/sharedSession.ts';
+
 /**
  * Counts who plays, signed in or not, for the stats page on crucinora.com (`CRU/CRU-62`).
  *
@@ -31,6 +33,8 @@ export type Deps = {
   readonly storage: () => Pick<Storage, 'getItem' | 'setItem'>;
   readonly today: () => string;
   readonly fetch: (url: string, init: RequestInit) => Promise<Response>;
+  /** Whether a session is stored, here or by another site on the domain. */
+  readonly signedIn: () => boolean;
   /** The signed-in person's token. Asked only when a session is stored, since it loads auth-js. */
   readonly token: () => Promise<string | null>;
 };
@@ -43,7 +47,7 @@ export function counter(deps: Deps): (kind: Kind) => void {
     try {
       // Before the rest, so that the address works wherever it is opened.
       if (uncounted(deps.hash(), deps.storage()) || !deps.live || config === null) return;
-      const signedIn = deps.storage().getItem(SESSION_KEY) !== null;
+      const signedIn = deps.signedIn();
       // Said again after a sign-in, so the server learns whose browser this is.
       const key = `${deps.today()} ${kind} ${signedIn ? 'signed in' : 'signed out'}`;
       if (said.has(key)) return;
@@ -119,6 +123,7 @@ export const recordPlay = counter({
   storage: () => window.localStorage,
   today: () => new Date().toISOString().slice(0, 10),
   fetch: (url, init) => fetch(url, init),
+  signedIn: () => sharedStorage(SESSION_KEY).getItem(SESSION_KEY) !== null,
   token: async () => {
     const { auth } = await import('./supabase/client.ts');
     return (await auth.getSession()).data.session?.access_token ?? null;

@@ -19,6 +19,7 @@ function deps(over: Partial<Deps> = {}): Deps {
       calls.push({ url, init });
       return Promise.resolve(new Response(null, { status: 204 }));
     },
+    signedIn: () => localStorage.getItem(SESSION_KEY) !== null,
     token: () => Promise.resolve('their-token'),
     ...over,
   };

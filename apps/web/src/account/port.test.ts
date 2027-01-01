@@ -103,7 +103,7 @@ describe('accountOf', () => {
     stop();
   });
 
-  it('signs out of this site only, never every session the shared account has', async () => {
+  it('signs out of this browser only, never every session the account has', async () => {
     reply = (url) => (url.startsWith(`${URL_}/verify`) ? json(session) : json({}));
     const account = accountOf(client());
     await account.verifyCode('nora@example.com', '123456');

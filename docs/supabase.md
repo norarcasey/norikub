@@ -74,8 +74,10 @@ Configuration. A code is typed, not followed, so no redirect lands on Norikub's 
 **Accounts.** The account is the player's CruciNora account. CruciNora's signup is open and
 sign-in is by emailed code, so a friend makes their own by typing their email. What they are
 sent is CruciNora's template ("Your CruciNora sign-in code"); wording that names every game
-would be a `CRU` ticket. The session is per site, in localStorage, so a player who also plays
-CruciNora types a code once on each.
+would be a `CRU` ticket. The session is shared too
+(`CRU/CRU-69`): signed in on crucinora.com or any game there is signed in on all of them in that
+browser, and signing out is the same. `supabase/sharedSession.ts` in `apps/web/src` keeps it, one file in all
+six repositories; CruciNora's `docs/supabase.md`, "One sign-in", is the map.
 
 ## Locally
 
