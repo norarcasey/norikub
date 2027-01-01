@@ -167,6 +167,15 @@ class Seat {
     }
   }
 
+  /**
+   * Waits for the end of what the host sends for one event: `settle` closes each with presence
+   * and then `away-turn`, after the view. A test that counts frames from the view alone counts
+   * those two as an answer to what it sends next (KUB-48: 7 frames where it expected 5).
+   */
+  async settled(): Promise<void> {
+    await this.until((s) => s.messages().at(-1)?.type === 'away-turn');
+  }
+
   async next(since = this.frames.length): Promise<void> {
     await this.until((s) => s.frames.length > since);
   }
@@ -384,6 +393,11 @@ describe('a table played over two sockets', () => {
     expect(nora.lastView()).toEqual({ phase: 'seating', you: 0, names: ['Nora', 'Kit'], bots: [] });
 
     // Only the first seat deals; Kit's try is refused to Kit alone.
+    // Kit's socket opening is told to Nora too, so both seats being here is the last of it.
+    const bothHere = (s: Seat) =>
+      s.messages().some((m) => m.type === 'presence' && m.here.join() === 'true,true');
+    await nora.until(bothHere);
+    await nora.settled();
     const noraBefore = nora.frames.length;
     await kit.send({ type: 'deal' });
     await kit.until((s) => s.messages().some((m) => m.type === 'refused'));
@@ -399,6 +413,7 @@ describe('a table played over two sockets', () => {
     const [mover, other] = current === 0 ? [nora, kit] : [kit, nora];
 
     // The one seat whose turn it is not is refused, to itself alone, and nothing changes.
+    await mover.settled();
     const moverBefore = mover.frames.length;
     const t1 = mover.playing().rack[0];
     const t2 = mover.playing().rack[1];
