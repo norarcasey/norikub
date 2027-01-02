@@ -35,12 +35,19 @@ it('hands every change to be saved before it is shown (invariant 3)', () => {
     // On screen at the moment of saving is still the state before this one.
     shown.push(screen.getByRole('status').textContent);
     expect(session.notes).toHaveLength(1);
+    return 'kept' as const;
   });
   render(<App initial={newSession(7)} onSave={onSave} />);
   fireEvent.click(screen.getByRole('button', { name: 'End turn' }));
   expect(onSave).toHaveBeenCalledOnce();
   expect(shown).toEqual(['']);
   expect(screen.getByRole('status').textContent).not.toBe('');
+});
+
+it('does not show a change the device refused to save (KUB-26)', () => {
+  render(<App initial={newSession(7)} onSave={() => 'elsewhere'} />);
+  fireEvent.click(screen.getByRole('button', { name: 'End turn' }));
+  expect(screen.getByRole('status').textContent).toBe('');
 });
 
 describe('picking the bots (KUB-41, KUB-49)', () => {

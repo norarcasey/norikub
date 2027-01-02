@@ -2,6 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import { App } from './App.tsx';
+import { ElsewhereNotice } from './device/ElsewhereNotice.tsx';
 import { deviceGameStore } from './device/gameStore.ts';
 import { FriendsPage } from './online/FriendsTable.tsx';
 import { gameServer } from './online/gameServer.ts';
@@ -53,6 +54,7 @@ function playTheBots(root: HTMLElement) {
       createRoot(root).render(
         <StrictMode>
           <App initial={saved ?? undefined} onSave={store.save} />
+          <ElsewhereNotice store={store} />
         </StrictMode>,
       );
     });

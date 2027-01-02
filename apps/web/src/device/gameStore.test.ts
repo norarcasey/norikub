@@ -165,4 +165,43 @@ describe('the game on this device', () => {
     expect(await createGameStore({ journal, durable }).load()).toBeNull();
     expect(warn).toHaveBeenCalled();
   });
+
+  it('refuses a tab the game has moved on from, until it loads again (KUB-26)', async () => {
+    const journal = memoryJournal();
+    const durable = heldDurable();
+    const one = createGameStore({ journal, durable });
+    const two = createGameStore({ journal, durable });
+    await one.load();
+    await two.load();
+    const refused = vi.fn();
+    two.onRefused(refused);
+
+    expect(one.save(newSession(11))).toBe('kept');
+    expect([one.elsewhere(), two.elsewhere()]).toEqual([false, true]);
+    const kept = new Map(journal.items);
+    expect(two.save(newSession(12))).toBe('elsewhere');
+    expect(refused).toHaveBeenCalledOnce();
+    // The refused save touched nothing.
+    expect(journal.items).toEqual(kept);
+
+    expect((await two.load())?.turn).toEqual(newSession(11).turn);
+    const moved = played();
+    expect(two.save(moved)).toBe('kept');
+    // Now the first is the one left behind, though both counted from the same save.
+    expect(one.save(newSession(11))).toBe('elsewhere');
+    await durable.settle();
+    expect((await createGameStore({ journal, durable }).load())?.turn).toEqual(moved.turn);
+  });
+
+  it('counts a save that lands while the game is being read as elsewhere', async () => {
+    const journal = memoryJournal();
+    const durable = heldDurable();
+    const one = createGameStore({ journal, durable });
+    const two = createGameStore({ journal, durable });
+    await one.load();
+    const loading = two.load();
+    one.save(played());
+    await loading;
+    expect(two.elsewhere()).toBe(true);
+  });
 });

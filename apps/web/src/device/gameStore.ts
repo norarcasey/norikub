@@ -17,9 +17,17 @@ import type { Session } from '../table/session.ts';
  *
  * One game, under one owner: this device. When games are played with friends online, the
  * owner becomes the account and the key changes with it (invariant 6's "under an owner").
+ *
+ * Two tabs share that one game, and each would save its own line of play over the other's
+ * (KUB-26, 2 Jan 2027). So every save leaves a mark naming it in localStorage, and a tab whose
+ * own mark is no longer the last one is refused: the game moved on elsewhere, and only loading
+ * it again lets this tab play. The mark is checked inside `save`, and not only heard of through
+ * the `storage` event, because a tab that was frozen or kept for the back button may not have
+ * heard. Without localStorage there is no mark, and two tabs are not told apart.
  */
 export const OWNER = 'this-device';
 export const JOURNAL_KEY = `norikub-game:${OWNER}`;
+export const MARK_KEY = `${JOURNAL_KEY}:last-save`;
 const DATABASE = 'norikub-game';
 const STORE = 'games';
 
@@ -38,9 +46,18 @@ export type Journal = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 export type GameStore = {
   /** The game to resume, or null for a new one. Never rejects: a store that fails is empty. */
   readonly load: () => Promise<Session | null>;
-  /** Kept before it returns, as far as the journal can; call it before showing `session`. */
-  readonly save: (session: Session) => void;
+  /**
+   * Kept before it returns, as far as the journal can; call it before showing `session`.
+   * 'elsewhere' is a refusal: another tab has saved since, and `session` must not be shown.
+   */
+  readonly save: (session: Session) => Saved;
+  /** Whether another tab has saved since this one last loaded or saved. */
+  readonly elsewhere: () => boolean;
+  /** Calls back when a save is refused, and returns the way to stop. */
+  readonly onRefused: (listener: () => void) => () => void;
 };
+
+export type Saved = 'kept' | 'elsewhere';
 
 export function createGameStore({
   journal,
@@ -50,6 +67,26 @@ export function createGameStore({
   durable: Durable | null;
 }): GameStore {
   let seq = 0;
+  // Two tabs that loaded the same save both count on to the same `seq`; the id tells them apart.
+  // Not `crypto.randomUUID`, which a dev server opened from a phone over http does not have.
+  const tab = Math.random().toString(36).slice(2);
+  let mark: string | null = null;
+  const refused = new Set<() => void>();
+
+  const lastMark = (): string | null => {
+    try {
+      return journal?.getItem(MARK_KEY) ?? null;
+    } catch {
+      return null;
+    }
+  };
+
+  // No mark at all is storage cleared, or a save from before there were marks: nobody's game
+  // is there to lose.
+  const elsewhere = (): boolean => {
+    const last = lastMark();
+    return last !== null && last !== mark;
+  };
 
   const fromJournal = (): Entry | null => {
     try {
@@ -74,7 +111,17 @@ export function createGameStore({
   };
 
   return {
+    elsewhere,
+
+    onRefused(listener) {
+      refused.add(listener);
+      return () => void refused.delete(listener);
+    },
+
     async load() {
+      // Before the entries: a save landing while they are read then counts as elsewhere, where
+      // a mark read after them would claim a game this tab never saw.
+      mark = lastMark();
       const entries = [fromJournal(), await fromDurable()].filter((entry) => entry !== null);
       entries.sort((a, b) => b.seq - a.seq);
       seq = entries[0]?.seq ?? 0;
@@ -87,6 +134,10 @@ export function createGameStore({
     },
 
     save(session) {
+      if (elsewhere()) {
+        for (const listener of refused) listener();
+        return 'elsewhere';
+      }
       seq += 1;
       const entry: Entry = { seq, saved: toSaved(session) };
       const raw = JSON.stringify(entry);
@@ -96,7 +147,15 @@ export function createGameStore({
         // Full or refused (a private window): IndexedDB may still take it.
         console.warn('[norikub] the journal refused the game', error);
       }
-      if (durable === null) return;
+      // After the journal, so a tab that hears of the mark finds the game it names.
+      try {
+        const next = `${seq}:${tab}`;
+        journal?.setItem(MARK_KEY, next);
+        mark = next;
+      } catch (error) {
+        console.warn('[norikub] other tabs could not be told of this save', error);
+      }
+      if (durable === null) return 'kept';
       durable.write(entry).then(
         () => {
           // Only this save's copy leaves: a later one in the journal is not yet in IndexedDB.
@@ -110,6 +169,7 @@ export function createGameStore({
           console.warn('[norikub] IndexedDB refused the game; the journal keeps it', error);
         },
       );
+      return 'kept';
     },
   };
 }

@@ -13,6 +13,7 @@ import { standing } from '@norikub/core/match';
 
 import { Landing } from './Landing.tsx';
 import { MenuButton, MenuDrawer } from './Menu.tsx';
+import type { Saved } from './device/gameStore.ts';
 import { recordPlay, useFinishCounted } from './plays.ts';
 import { UpdateNotice } from './pwa/UpdateNotice.tsx';
 import { GameScreen } from './table/GameScreen.tsx';
@@ -31,20 +32,21 @@ const NO_RESULTS: Results = () => Promise.resolve({ ok: true, rows: [] });
  * `initial` is the game saved on the device. It is shown first while it is in progress; a
  * finished one, or none, opens on the landing, which offers its setup again (KUB-42). A test
  * passes `seed` instead to start at a known deal. `onSave` is handed every session before it
- * is shown (invariant 3), so the state on the device is never behind the screen. `account`
+ * is shown (invariant 3), so the state on the device is never behind the screen; one it refuses,
+ * because another tab has the game, is not shown at all (KUB-26). `account`
  * left out is the real one, when the build has the Supabase values; null offers no sign-in.
  */
 export function App({
   initial,
   seed,
-  onSave = () => {},
+  onSave = () => 'kept',
   account,
   results = NO_RESULTS,
   friends = gameServer(import.meta.env),
 }: {
   initial?: Session | undefined;
   seed?: number;
-  onSave?: (session: Session) => void;
+  onSave?: (session: Session) => Saved;
   account?: Account | null;
   /** The kept games the leaderboard is made from, for a test that passes its own `account`. */
   results?: Results;
@@ -78,7 +80,7 @@ export function App({
   const [tableCode] = useState(() => newTableCode());
   const [backTo] = useState(lastTable);
   const change = (next: Session) => {
-    onSave(next);
+    if (onSave(next) === 'elsewhere') return;
     setSession(next);
   };
   const deal = (setup: Setup) => {
