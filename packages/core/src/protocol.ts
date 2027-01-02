@@ -49,7 +49,8 @@ export const SITE_REFUSED = 'site';
  * belongs to, which the host asks the project's auth server rather than taking an id from the
  * page, since a page could name anyone's. It rides the socket rather than the join, so that
  * signing in after sitting down counts too and a token is never in a URL, where logs keep it.
- * It is the one message the host does not answer: it changes nothing any seat is shown.
+ * It is the one message not answered with a view or a refusal: it changes nothing on the table,
+ * and its answer, when there is one, is an `account` of the host's own (`KUB-56`).
  */
 export const tableClientMessageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('deal') }).readonly(),
@@ -114,6 +115,14 @@ export const tableMessageSchema = z.discriminatedUnion('type', [
    * sweep while it is open. Its own message for the reason presence is.
    */
   z.object({ type: z.literal('away-turn'), offer: awayOfferSchema.nullable() }).readonly(),
+  /**
+   * The host's answer to a seat's `account` (`KUB-56`, as Hanora's `HAN-32`): whether a game this
+   * seat finishes will be kept for an account. Sent to that seat's own sockets and no others,
+   * since who is signed in is each player's own; and only when the host has a project to keep
+   * games in and the project gave an answer, so a page is never told a guess. It is the host's
+   * word because the page cannot know that its token was refused.
+   */
+  z.object({ type: z.literal('account'), kept: z.boolean() }).readonly(),
 ]);
 export type TableMessage = z.infer<typeof tableMessageSchema>;
 

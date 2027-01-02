@@ -37,12 +37,14 @@ import {
 import { recordPlay, useFinishCounted } from '../plays.ts';
 import type { Friends, Sent } from './friends.ts';
 import { tableJoinUrl, tableSocketUrl } from './gameServer.ts';
+import { KeptLine } from './KeptLine.tsx';
 import { TableLink } from './link.ts';
 import type { Link } from './link.ts';
 import { forgetSeat, keepSeat, keptSeat, tableCodeOf } from './seat.ts';
 import type { KeptSeat } from './seat.ts';
 import './friends.css';
 
+const LiveAccountPanel = lazy(() => import('../account/LiveAccountPanel.tsx'));
 const LiveLeaderboard = lazy(() => import('../account/LiveLeaderboard.tsx'));
 
 /** Who this device is signed in as, or null in a build with no accounts (KUB-38). */
@@ -81,7 +83,7 @@ export function FriendsTable({ code, server }: { code: string; server: URL }) {
   const [friends, setFriends] = useState<Friends>(() => newFriends(rowsOf(keptSeat(code))));
   const [link, setLink] = useState<Link>('connecting');
   const [menuOpen, setMenuOpen] = useState(false);
-  const [leaderboardOpen, setLeaderboardOpen] = useState(false);
+  const [panel, setPanel] = useState<'account' | 'leaderboard' | null>(null);
   // The away seat whose question this device has put aside with "Not yet", until it is asked
   // about someone else; the bar keeps a way back to it.
   const [putAside, setPutAside] = useState<number | null>(null);
@@ -180,12 +182,32 @@ export function FriendsTable({ code, server }: { code: string; server: URL }) {
     dispatch(sent);
   };
 
-  // Signing in is offered there, and a game finished after it should count: the host is told
+  // Signing in is offered in both, and a game finished after it should count: the host is told
   // now rather than on the next socket.
-  const closeLeaderboard = () => {
-    setLeaderboardOpen(false);
+  const closePanel = () => {
+    setPanel(null);
     if (socket.current !== null) void tellAccount(socket.current, signedIn);
   };
+
+  const onSignIn = signedIn === null ? null : () => setPanel('account');
+  // Keyed, and beside the lobby as it is beside the table, so a deal while someone is typing
+  // their sign-in code leaves the panel and the code where they are.
+  const overlay =
+    panel === null ? null : (
+      <Dialog
+        key="panel"
+        label={panel === 'account' ? 'Account' : 'Friends’ leaderboard'}
+        onClose={closePanel}
+      >
+        <Suspense fallback={<p className="account">Loading…</p>}>
+          {panel === 'account' ? (
+            <LiveAccountPanel onClose={closePanel} />
+          ) : (
+            <LiveLeaderboard onClose={closePanel} />
+          )}
+        </Suspense>
+      </Dialog>
+    );
 
   const host = friends.host;
   const status = link === 'lost' ? <span className="link-lost">Reconnecting…</span> : null;
@@ -199,19 +221,23 @@ export function FriendsTable({ code, server }: { code: string; server: URL }) {
   }
   if (host.phase === 'seating') {
     return (
-      <Seating
-        code={code}
-        names={host.names}
-        you={host.you}
-        away={host.names.map((_, seat) => isAway(friends, seat))}
-        bots={host.names.map((_, seat) => botLevel(friends, seat))}
-        notes={friends.notes}
-        status={status}
-        onAddBot={(level) => dispatch(sendAddBot(friends, level))}
-        onRemoveBot={(seat) => dispatch(sendRemoveBot(friends, seat))}
-        onDeal={() => dispatch(sendDeal(friends))}
-        onCancel={() => dispatch(sendCancel(friends))}
-      />
+      <>
+        <Seating
+          code={code}
+          names={host.names}
+          you={host.you}
+          away={host.names.map((_, seat) => isAway(friends, seat))}
+          bots={host.names.map((_, seat) => botLevel(friends, seat))}
+          notes={friends.notes}
+          status={status}
+          kept={<KeptLine kept={friends.kept} onSignIn={onSignIn} />}
+          onAddBot={(level) => dispatch(sendAddBot(friends, level))}
+          onRemoveBot={(seat) => dispatch(sendRemoveBot(friends, seat))}
+          onDeal={() => dispatch(sendDeal(friends))}
+          onCancel={() => dispatch(sendCancel(friends))}
+        />
+        {overlay}
+      </>
     );
   }
 
@@ -250,7 +276,17 @@ export function FriendsTable({ code, server }: { code: string; server: URL }) {
   );
   return (
     <>
-      <TableScreen board={board} actions={actions} barEnd={barEnd} afterScores={next} />
+      <TableScreen
+        board={board}
+        actions={actions}
+        barEnd={barEnd}
+        afterScores={
+          <>
+            <KeptLine kept={friends.kept} ended={friends.endedKept} onSignIn={onSignIn} />
+            {next}
+          </>
+        }
+      />
       {question !== null && asked ? (
         <AwayAsk
           name={awayName}
@@ -274,7 +310,7 @@ export function FriendsTable({ code, server }: { code: string; server: URL }) {
               className="menu-item"
               onClick={() => {
                 setMenuOpen(false);
-                setLeaderboardOpen(true);
+                setPanel('leaderboard');
               }}
             >
               Friends’ leaderboard
@@ -289,13 +325,7 @@ export function FriendsTable({ code, server }: { code: string; server: URL }) {
           />
         </MenuDrawer>
       )}
-      {leaderboardOpen && (
-        <Dialog label="Friends’ leaderboard" onClose={closeLeaderboard}>
-          <Suspense fallback={<p className="account">Loading…</p>}>
-            <LiveLeaderboard onClose={closeLeaderboard} />
-          </Suspense>
-        </Dialog>
-      )}
+      {overlay}
     </>
   );
 }
@@ -528,6 +558,7 @@ function Seating({
   bots,
   notes,
   status,
+  kept,
   onAddBot,
   onRemoveBot,
   onDeal,
@@ -541,6 +572,8 @@ function Seating({
   bots: readonly (Level | null)[];
   notes: Friends['notes'];
   status: ReactNode;
+  /** Whether the game will be kept for this player, said before the deal (`KUB-56`). */
+  kept: ReactNode;
   onAddBot: (level: Level) => void;
   /** Takes the bot in a seat off again, before the deal (`KUB-54`). */
   onRemoveBot: (seat: number) => void;
@@ -598,6 +631,7 @@ function Seating({
           ))}
         </div>
       ) : null}
+      {kept}
       {you === 0 ? (
         <button type="button" className="primary" disabled={names.length < 2} onClick={onDeal}>
           Deal

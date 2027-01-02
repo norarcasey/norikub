@@ -65,6 +65,13 @@ export type Friends = {
    * rather than each replacing the one before. Null while a turn is being played.
    */
   readonly chain: { readonly replay: readonly Frame[]; readonly notes: readonly Note[] } | null;
+  /**
+   * Whether a game this seat finishes is kept for an account, as the host last said (`KUB-56`);
+   * null until it has. Held across a reconnect, as the host holds the seat's account.
+   */
+  readonly kept: boolean | null;
+  /** `kept` as it was when the game on screen ended; null if this page did not see it end. */
+  readonly endedKept: boolean | null;
 };
 
 /** `rows` is the rack as this device last laid it out, kept under the table's code. */
@@ -83,6 +90,8 @@ export function newFriends(rows: { rows: RackRows; startRows: RackRows } | null 
     awayTurn: null,
     bot: null,
     chain: null,
+    kept: null,
+    endedKept: null,
   };
 }
 
@@ -113,6 +122,9 @@ export function received(state: Friends, message: TableMessage): Friends {
       return { ...state, awayTurn: message.offer };
     case 'bot-turn':
       return { ...state, bot: { seat: message.seat, moves: message.moves } };
+    // Not through `answer`: it is no view or refusal, and nothing sent was counted for it.
+    case 'account':
+      return { ...state, kept: message.kept };
   }
 }
 
@@ -180,6 +192,7 @@ function viewed(state: Friends, table: TableView): Friends {
     notes.unshift(...state.chain.notes);
   }
   const passed = dealt || turnOver;
+  const justEnded = was?.status.kind === 'playing' && view.status.kind === 'over';
   return {
     ...answered,
     rows,
@@ -190,6 +203,7 @@ function viewed(state: Friends, table: TableView): Friends {
     drew: null,
     bot: null,
     chain: passed ? { replay, notes } : null,
+    endedKept: justEnded ? state.kept : dealt ? null : state.endedKept,
   };
 }
 

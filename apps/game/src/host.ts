@@ -266,7 +266,8 @@ export class Table extends DurableObject<TableEnv> {
   /**
    * Records whose account sits in the socket's seat. The id is the project's answer about the
    * token, never anything the page said. A token the project refuses unsets the seat; no answer
-   * leaves it as it was.
+   * leaves it as it was. Then the seat, and only the seat, is told whether its games will be kept
+   * (`KUB-56`).
    */
   private async sitAs(ws: WebSocket, accessToken: string | null): Promise<void> {
     let account: string | null = null;
@@ -285,6 +286,12 @@ export class Table extends DurableObject<TableEnv> {
     const room = this.load();
     const { seat } = attached.value;
     if ((room.accounts[seat] ?? null) !== account) this.save(withAccount(room, seat, account));
+    if (this.keeping === null) return;
+    // Every device of this seat, since the seat has one account: a second device that signed out
+    // has just unset it for the first too.
+    for (const open of this.open(null)) {
+      if (open.seat === seat) send(open.ws, { type: 'account', kept: account !== null });
+    }
   }
 
   /** Sends the project a game this event finished, and sets the alarm if it was not taken. */

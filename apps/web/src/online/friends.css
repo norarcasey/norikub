@@ -218,3 +218,25 @@
   padding: 2px 8px;
   font-size: 0.85em;
 }
+
+/*
+ * Whether the game counts for this player (KUB-56), in the lobby and under the scores: quieter
+ * than either, since it is news about their account and not about the game.
+ */
+.kept {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px 12px;
+  max-width: 420px;
+}
+
+.kept p {
+  flex: 1 1 200px;
+  font-size: 0.875rem;
+}
+
+.kept button {
+  padding: 0 18px;
+}

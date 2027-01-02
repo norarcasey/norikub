@@ -64,6 +64,7 @@ describe('what the host sends', () => {
       { type: 'view', table: tableViewFor(t, 0) },
       { type: 'view', table: tableViewFor(t, 1) },
       { type: 'presence', here: [true, false] },
+      { type: 'account', kept: true },
       { type: 'refused', refusal: { kind: 'not-a-message' } },
       { type: 'bot-turn', seat: 1, moves: [{ kind: 'to-new-set', tileId: 'red-1-a' }] },
     ];
@@ -77,7 +78,7 @@ describe('what the host sends', () => {
     }
     const drew = apply(t, seat, { type: 'draw', pick: 0 });
     if (drew.ok && drew.value.drew !== null) messages.push({ type: 'drew', ...drew.value.drew });
-    expect(messages).toHaveLength(11);
+    expect(messages).toHaveLength(12);
     for (const message of messages) {
       expect(parse(tableMessageSchema, message)).toEqual({ ok: true, value: message });
     }

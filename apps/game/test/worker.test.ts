@@ -701,6 +701,11 @@ describe('a finished game (KUB-38)', () => {
     await nora.until(() =>
       ['token-nora', 'token-kit', 'token-forged'].every((t) => project.asked.includes(t)),
     );
+    // Each seat hears its own answer, and nothing of anyone else's (KUB-56).
+    const answers = (s: Seat) =>
+      s.messages().flatMap((m) => (m.type === 'account' ? [m.kept] : []));
+    for (const s of [nora, kit, bo]) await s.until((t) => answers(t).length > 0);
+    expect([nora, kit, bo].map(answers)).toEqual([[true], [true], [false]]);
     await nora.send({ type: 'remove-bot', seat: 1 });
     await nora.until((s) => s.lastView().names.length === 3);
 
@@ -730,6 +735,7 @@ describe('a finished game (KUB-38)', () => {
     // The next game is a new one, and the one the project did not take goes with it. Kit has
     // signed out, and is not kept for it.
     await kit.send({ type: 'account', accessToken: null });
+    await kit.until((s) => answers(s).length > 1);
     await nora.send({ type: 'deal' });
     for (const s of seats) await s.until((t) => t.playing().status.kind === 'playing');
     await playToTheEnd(seats);
@@ -740,6 +746,8 @@ describe('a finished game (KUB-38)', () => {
       expect.objectContaining({ user_id: players[0], players: [players[0], null, null] }),
     ]);
     expect(rowsOf(second)[0]?.game_id).not.toBe(rowsOf(first)[0]?.game_id);
+
+    expect(seats.map(answers)).toEqual([[true], [true, false], [false]]);
 
     // Who is signed in is the host's to know: no seat is ever sent an account or a token.
     for (const s of seats) {

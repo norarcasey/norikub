@@ -25,6 +25,10 @@ own would let one friend write themselves a win.
   (`{ type: 'account', accessToken }`) each time one opens, and after signing in at the table. The
   host asks the project's auth server (`GET /auth/v1/user`) whose token that is, and keeps the
   answer in the room, by seat, never in a view.
+- The host then tells that seat's own sockets, and no others, whether its games will be kept
+  (`{ type: 'account', kept }`, `KUB-56`, 2 Jan 2027, as Hanora's `HAN-32`). It says nothing when it
+  has no project or the auth server gave no answer. The page shows it before the deal and under the
+  scores, with **Sign in** when it is not kept.
 - Storing a table whose game is over queues one row per account (`apps/game/src/room.ts`,
   `withFinishedGame`), and the host inserts them as `service_role`, one request a game. Rows the
   project did not take wait in the room, and the alarm tries again for a day.

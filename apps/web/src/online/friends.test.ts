@@ -24,6 +24,7 @@ import {
   newFriends,
   placeTile,
   received,
+  reconnected,
   sendAddBot,
   sendAwayVote,
   sendCancel,
@@ -119,7 +120,7 @@ class Host {
       this.table = cancelled.value;
       return this.broadcast();
     }
-    // The host answers nothing to who a seat is signed in as (KUB-38), and no view changes.
+    // Who a seat is signed in as (KUB-38) changes no view; the host's own `account` is the answer.
     if (message.type === 'account') return;
     const applied = apply(this.table, seat, message);
     if (!applied.ok) {
@@ -386,6 +387,49 @@ describe('who is here', () => {
     expect(friendsBoard(page)?.away).toEqual([false, true, false]);
     page = received(page, { type: 'presence', here: [true, true, true] });
     expect(friendsBoard(page)?.away).toEqual([false, false, false]);
+  });
+});
+
+describe('whether the game is kept (KUB-56)', () => {
+  it('is not taken for the answer to a move on its way', () => {
+    let page = playing().deliver(0, newFriends());
+    expect(page.kept).toBeNull();
+    page = placeTile(page, { kind: 'to-new-set', tileId: 'red-1-a' }).state;
+    const ahead = received(page, { type: 'account', kept: true });
+    expect(ahead).toEqual({ ...page, kept: true });
+    expect(ahead.unanswered).toBe(1);
+    expect(reconnected(ahead).kept).toBe(true);
+  });
+
+  it('remembers what was so when the game ended, whoever signs in after it', () => {
+    const host = playing();
+    let page = received(host.deliver(0, newFriends()), { type: 'account', kept: false });
+    if (host.table.phase !== 'playing') throw new Error('not dealt');
+    const over = {
+      ...host.table,
+      game: {
+        ...host.table.game,
+        status: {
+          kind: 'over' as const,
+          winner: 1,
+          reason: 'rack-emptied' as const,
+          scores: [-15, 30, -15],
+        },
+      },
+    };
+    host.table = over;
+    host.broadcast();
+    // A page that first sees the game already over cannot say what was so when it ended.
+    expect(received(newFriends(), { type: 'view', table: tableViewFor(over, 0) }).endedKept).toBe(
+      null,
+    );
+    page = host.deliver(0, page);
+    expect(page.endedKept).toBe(false);
+    page = received(page, { type: 'account', kept: true });
+    expect(page).toMatchObject({ kept: true, endedKept: false });
+    host.hear(0, { type: 'deal' });
+    page = host.deliver(0, page);
+    expect(page).toMatchObject({ kept: true, endedKept: null });
   });
 });
 
